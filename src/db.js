@@ -3,10 +3,33 @@
 // чтобы переписать фронтенд можно было с минимальными изменениями.
 const { Pool } = require('pg');
 
-const pool = new Pool({
-  connectionString: process.env.DATABASE_URL, // выдаёт Timeweb при создании базы
-  ssl: process.env.DATABASE_SSL === 'false' ? false : { rejectUnauthorized: false },
-});
+// Подключение к базе двумя способами:
+// 1) отдельными переменными PGHOST/PGPORT/PGUSER/PGPASSWORD/PGDATABASE — пароль
+//    передаётся как обычная строка, без сборки в единый адрес, поэтому специальные
+//    символы в пароле (^, <, ), % и т.п.) никогда не ломают разбор — их не нужно
+//    ни кодировать, ни распознавать регэкспом. Это основной, надёжный способ.
+// 2) через DATABASE_URL одной строкой — оставлен как запасной вариант, если так
+//    удобнее; но если в пароле есть специальные символы, риск ошибки выше именно
+//    здесь (человеку легко случайно "расколдировать" %XX при копировании).
+const hasIndividualVars = !!(process.env.PGHOST && process.env.PGUSER && process.env.PGPASSWORD && process.env.PGDATABASE);
+
+const poolConfig = hasIndividualVars
+  ? {
+      host: process.env.PGHOST,
+      port: Number(process.env.PGPORT) || 5432,
+      user: process.env.PGUSER,
+      password: process.env.PGPASSWORD,
+      database: process.env.PGDATABASE,
+      ssl: process.env.DATABASE_SSL === 'false' ? false : { rejectUnauthorized: false },
+    }
+  : {
+      connectionString: process.env.DATABASE_URL,
+      ssl: process.env.DATABASE_SSL === 'false' ? false : { rejectUnauthorized: false },
+    };
+
+console.log('[db] способ подключения:', hasIndividualVars ? 'отдельные переменные (PGHOST и т.д.)' : 'DATABASE_URL строкой');
+
+const pool = new Pool(poolConfig);
 
 async function initSchema() {
   await pool.query(`
