@@ -1,0 +1,63 @@
+// db.js — подключение к PostgreSQL и простое key-value хранилище,
+// повторяющее контракт window.storage из артефакта Claude.ai (get/set/delete/list),
+// чтобы переписать фронтенд можно было с минимальными изменениями.
+const { Pool } = require('pg');
+
+const pool = new Pool({
+  connectionString: process.env.DATABASE_URL, // выдаёт Timeweb при создании базы
+  ssl: process.env.DATABASE_SSL === 'false' ? false : { rejectUnauthorized: false },
+});
+
+async function initSchema() {
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS kv_store (
+      key TEXT NOT NULL,
+      shared BOOLEAN NOT NULL DEFAULT false,
+      owner_id TEXT NOT NULL DEFAULT '',
+      value TEXT NOT NULL,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      PRIMARY KEY (key, shared, owner_id)
+    );
+  `);
+}
+
+// shared=true  -> owner_id всегда '' (общее для всех)
+// shared=false -> owner_id = deviceId устройства (аналог "личного" хранилища)
+function ownerFor(shared, deviceId) {
+  return shared ? '' : (deviceId || '');
+}
+
+async function kvGet(key, shared, deviceId) {
+  const owner = ownerFor(shared, deviceId);
+  const r = await pool.query(
+    'SELECT value FROM kv_store WHERE key=$1 AND shared=$2 AND owner_id=$3',
+    [key, shared, owner]
+  );
+  return r.rows[0] ? r.rows[0].value : null;
+}
+
+async function kvSet(key, shared, deviceId, value) {
+  const owner = ownerFor(shared, deviceId);
+  await pool.query(
+    `INSERT INTO kv_store (key, shared, owner_id, value, updated_at)
+     VALUES ($1,$2,$3,$4, now())
+     ON CONFLICT (key, shared, owner_id) DO UPDATE SET value=$4, updated_at=now()`,
+    [key, shared, owner, value]
+  );
+}
+
+async function kvDelete(key, shared, deviceId) {
+  const owner = ownerFor(shared, deviceId);
+  await pool.query('DELETE FROM kv_store WHERE key=$1 AND shared=$2 AND owner_id=$3', [key, shared, owner]);
+}
+
+async function kvList(prefix, shared, deviceId) {
+  const owner = ownerFor(shared, deviceId);
+  const r = await pool.query(
+    'SELECT key FROM kv_store WHERE shared=$1 AND owner_id=$2 AND key LIKE $3',
+    [shared, owner, (prefix || '') + '%']
+  );
+  return r.rows.map((row) => row.key);
+}
+
+module.exports = { pool, initSchema, kvGet, kvSet, kvDelete, kvList };
